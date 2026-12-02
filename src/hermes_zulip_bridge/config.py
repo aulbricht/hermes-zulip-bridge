@@ -15,6 +15,7 @@ MAX_CONFIG_BYTES = 1024 * 1024
 MAX_ZULIPRC_BYTES = 1024 * 1024
 CHAT_TOOLSETS = frozenset(
     {
+        "agent_chat",
         "browser",
         "clarify",
         "code_execution",

@@ -248,6 +248,70 @@ response:
                     validate_config({**base, "hermes": secure_hermes(extra_args=extra_args)}),
                 )
 
+    def test_agent_chat_toolset_is_allowed_by_exact_name_only(self) -> None:
+        base = {"zulip": secure_zulip(zuliprc="/tmp/test.zuliprc")}
+        self.assertEqual(
+            [issue for issue in validate_config({**base, "hermes": secure_hermes(toolsets=["coding", "kanban", "agent_chat"])})
+             if "toolset" in issue],
+            [],
+        )
+        self.assertEqual(
+            bridge_config.validate_hermes_invocation_args(["--toolsets", "coding,agent_chat"]),
+            ["--toolsets", "coding,agent_chat"],
+        )
+        for near in ("agent-chat", "agent_chat2", "Agent_chat", "agentchat"):
+            with self.subTest(near=near):
+                self.assertIn(
+                    "hermes.toolsets contains an unsupported chat toolset",
+                    validate_config({**base, "hermes": secure_hermes(toolsets=["coding", near])}),
+                )
+                with self.assertRaises(ValueError):
+                    bridge_config.validate_hermes_invocation_args(["--toolsets", "coding," + near])
+        for bad in (["--toolsets", "coding,all"], ["--toolsets", "agent_chat,hermes-cli"], ["-t", "agent_chat"],
+                    ["--toolsets", "agent_chat", "--yolo"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bridge_config.validate_hermes_invocation_args(bad)
+
+    def test_agent_chat_reaches_the_hermes_arguments_unchanged(self) -> None:
+        original = dict(os.environ)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                os.environ["ZULIP_TEST_KEY"] = "test-api-key"
+                config_path = Path(tmpdir) / "bridge.yaml"
+                write_private(
+                    config_path,
+                    """
+instance_name: hermes
+hermes:
+  command: hermes
+  toolsets:
+    - coding
+    - kanban
+    - agent_chat
+zulip:
+  site: https://zulip.example.com
+  bot_email: hermes-bot@example.com
+  bot_api_key_env: ZULIP_TEST_KEY
+  stream_id: 12345
+  allowed_senders:
+    - id:17
+  topic_policy: any
+bridge:
+  state_directory: {tmpdir}
+""".format(tmpdir=tmpdir),
+                )
+                config = load_config(config_path)
+                self.assertEqual(validate_config(config), [])
+                env = apply_bridge_env(config)
+                self.assertEqual(env["HERMES_EXTRA_ARGS"], "--toolsets coding,kanban,agent_chat")
+                self.assertEqual(
+                    bridge_config.validate_hermes_invocation_args(env["HERMES_EXTRA_ARGS"].split()),
+                    ["--toolsets", "coding,kanban,agent_chat"],
+                )
+        finally:
+            os.environ.clear()
+            os.environ.update(original)
+
     def test_notifier_direct_message_switch_requires_an_actual_boolean(self) -> None:
         base = {
             "hermes": secure_hermes(),

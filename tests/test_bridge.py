@@ -1382,6 +1382,37 @@ with bridge.process_lock(Path(sys.argv[1])):
             without_optional_bot_flag = {key: value for key, value in message.items() if key != "sender_is_bot"}
             self.assertTrue(bridge.should_process(without_optional_bot_flag, "bot@example.com"))
 
+    def test_admission_matrix_only_the_allowed_sender_on_a_listed_stream_starts_a_turn(self) -> None:
+        """Part B (agent_chat in the bridge's toolsets): every admitted turn carries the toolset, so admission is the boundary.
+        Allowed sender id 17; a different human (18); bots; each route the bridge can receive."""
+        allen = user_message(1, 7, "Topic")
+        other = {**allen, "sender_id": 18, "sender_email": "other@example.com"}
+        dm = {key: value for key, value in allen.items() if key not in {"stream_id", "topic", "display_recipient"}}
+        dm.update(type="private", display_recipient=[{"id": 17}, {"id": 99}])
+        group_dm = {**dm, "display_recipient": [{"id": 17}, {"id": 18}, {"id": 99}]}
+        cases = (
+            ("allowed sender, listed stream", allen, True),
+            ("allowed sender, any topic", {**allen, "topic": "Another topic"}, True),
+            ("allowed sender, unlisted stream", user_message(2, 8, "Topic"), False),
+            ("allowed sender, direct message", dm, False),
+            ("allowed sender, group direct message", group_dm, False),
+            ("other human, listed stream", other, False),
+            ("other human, direct message", {**dm, "sender_id": 18, "sender_email": "other@example.com"}, False),
+            ("other human using the allowed email only", {**other, "sender_email": "user@example.com"}, False),
+            ("bot with the allowed id", {**allen, "sender_is_bot": True}, False),
+            ("malformed bot flag", {**allen, "sender_is_bot": "false"}, False),
+            ("the bridge's own bot", {**allen, "sender_email": "bot@example.com"}, False),
+            ("edited message from another human", {**other, "last_edit_timestamp": 5}, False),
+            ("edited message from the allowed sender", {**allen, "last_edit_timestamp": 5}, True),
+        )
+        with mock.patch.multiple(
+            bridge, ALLOW_STREAMS=set(), ALLOW_STREAM_IDS={"7"}, ALLOW_TOPICS=set(), TOPIC_POLICY="any",
+            ALLOWED_SENDERS={"id:17"}, IGNORE_CONTENT_PATTERNS=[],
+        ):
+            for label, message, admitted in cases:
+                with self.subTest(label):
+                    self.assertIs(bridge.should_process(message, "bot@example.com"), admitted)
+
     def test_admission_rejection_events_are_specific_and_contain_no_user_data(self) -> None:
         message = user_message(1, 7, "Topic", content="private message text")
         cases = (
